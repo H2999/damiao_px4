@@ -16,6 +16,10 @@ param set-default SYS_HAS_MAG 0
 param set-default PWM_MAIN_TIM0 -4
 param set-default RC_INPUT_PROTO -1
 
+# Physical RC input and the installed three-position flight mode switch.
+param set-default COM_RC_IN_MODE 0
+param set-default RC_MAP_FLTMODE 7
+
 param set-default IMU_GYRO_RATEMAX 2000
 param set-default SYS_AUTOSTART 4001
 param set-default MC_PITCHRATE_K 0.4

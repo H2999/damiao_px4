@@ -1,0 +1,12 @@
+# Existing vehicle only: historical RC and serial settings, not a factory reset profile.
+# Snapshot: 2026-11-12 17:49; no IMU calibration, legacy RCn_DZ, PID or fusion settings.
+1	1	COM_RC_IN_MODE	0	6
+1	1	RC_MAP_FLTMODE	7	6
+1	1	RC3_MIN	1102.0	9
+1	1	RC3_TRIM	1102.0	9
+1	1	MAV_2_CONFIG	201	6
+1	1	MAV_2_MODE	0	6
+1	1	MAV_2_RATE	1200	6
+1	1	MAV_2_FORWARD	0	6
+1	1	MAV_2_FLOW_CTRL	2	6
+1	1	MAV_2_RADIO_CTL	1	6
