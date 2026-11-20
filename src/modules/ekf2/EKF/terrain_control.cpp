@@ -57,10 +57,23 @@ void Ekf::controlTerrainFakeFusion()
 		_control_status.flags.rng_fault = false;
 
 	} else if (!_control_status_prev.flags.in_air) {
-		// Let the estimator run freely before arming for bench testing purposes, but reset on takeoff
-		// because when using optical flow measurements, it is safer to start with a small distance to ground
-		// as an overestimated distance leads to an overestimated velocity, causing a dangerous behavior.
-		initTerrain();
+		// A recent, healthy range fusion already constrains terrain. Resetting it
+		// to minimum clearance would turn an elevated launch into a false climb
+		// when range is also used for height. Keep the fallback for unaided flow.
+#if defined(CONFIG_EKF2_RANGE_FINDER)
+		const bool range_aiding_valid = (_control_status.flags.rng_hgt || _control_status.flags.rng_terrain)
+					       && _range_sensor.isHealthy() && _range_sensor.isRegularlySendingData()
+					       && isRecent(_aid_src_rng_hgt.time_last_fuse, 2 * estimator::sensor::RNG_MAX_INTERVAL);
+
+		if (!range_aiding_valid) {
+#endif // CONFIG_EKF2_RANGE_FINDER
+			// Let the estimator run freely before arming for bench testing purposes, but reset on takeoff
+			// because when using optical flow measurements, it is safer to start with a small distance to ground
+			// as an overestimated distance leads to an overestimated velocity, causing a dangerous behavior.
+			initTerrain();
+#if defined(CONFIG_EKF2_RANGE_FINDER)
+		}
+#endif // CONFIG_EKF2_RANGE_FINDER
 	}
 
 	if (!_control_status.flags.in_air) {

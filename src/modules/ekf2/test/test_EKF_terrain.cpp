@@ -146,6 +146,37 @@ TEST_F(EkfTerrainTest, setFlowAndRangeTerrainFusion)
 	EXPECT_FALSE(_ekf_wrapper.isIntendingTerrainFlowFusion());
 }
 
+TEST_F(EkfTerrainTest, preserveValidRangeHeightAcrossTakeoff)
+{
+	// An elevated launch surface must not look like a climb when in_air changes.
+	_ekf_wrapper.setRangeHeightRef();
+	_ekf->getParamHandle()->ekf2_rng_ctrl = static_cast<int32_t>(RngCtrl::CONDITIONAL);
+	_ekf->getParamHandle()->ekf2_min_rng = 0.01f;
+	_ekf->getParamHandle()->ekf2_baro_noise = 3.5f;
+	_ekf->getParamHandle()->ekf2_rng_sfe = 0.05f;
+	_ekf_wrapper.enableFlowFusion();
+	_sensor_simulator._flow.setData(_sensor_simulator._flow.dataAtRest());
+	_ekf->set_optical_flow_limits(5.f, 0.f, 20.f);
+	_sensor_simulator.startFlow();
+	_sensor_simulator._rng.setData(0.9f, 100);
+	_sensor_simulator._rng.setLimits(0.02f, 20.f);
+	_sensor_simulator.startRangeFinder();
+	_sensor_simulator.runSeconds(10);
+	ASSERT_TRUE(_ekf_wrapper.isIntendingRangeHeightFusion());
+	ASSERT_NEAR(_ekf->getHagl(), 0.9f, 0.02f);
+	const float before = _ekf->getPosition()(2);
+
+	// Keep all synthetic sensors stationary; only the land detector flag changes.
+	systemFlagUpdate flags{};
+	flags.time_us = _sensor_simulator.getTime();
+	flags.in_air = true;
+	_ekf->setSystemFlagData(flags);
+	_sensor_simulator.runSeconds(3);
+	EXPECT_NEAR(_ekf->getPosition()(2), before, 0.05f);
+	EXPECT_NEAR(_ekf->getHagl(), 0.9f, 0.02f);
+	EXPECT_TRUE(_ekf_wrapper.isIntendingRangeHeightFusion());
+}
+
 TEST_F(EkfTerrainTest, testFlowForTerrainFusion)
 {
 	// GIVEN: flow for terrain enabled but not range finder
@@ -165,6 +196,28 @@ TEST_F(EkfTerrainTest, testFlowForTerrainFusion)
 
 	const float estimated_distance_to_ground = _ekf->getHagl();
 	EXPECT_NEAR(estimated_distance_to_ground, flow_height, 0.9f);
+}
+
+TEST_F(EkfTerrainTest, keepTakeoffTerrainFallbackWithoutRange)
+{
+	_ekf_wrapper.enableFlowFusion();
+	_ekf_wrapper.disableRangeHeightFusion();
+	_ekf->getParamHandle()->ekf2_min_rng = 0.01f;
+	runFlowAndRngScenario(1.f, 8.f);
+	ASSERT_GT(_ekf->getHagl(), 1.f);
+	// Retain a flow-derived terrain estimate on the ground, without valid range aiding.
+	_ekf->set_in_air_status(false);
+	_sensor_simulator.runSeconds(0.1);
+	systemFlagUpdate flags{};
+	flags.time_us = _sensor_simulator.getTime();
+	flags.in_air = true;
+	_ekf->setSystemFlagData(flags);
+	float min_hagl = _ekf->getHagl();
+	for (int i = 0; i < 30; ++i) {
+		_sensor_simulator.runSeconds(0.01);
+		min_hagl = fminf(min_hagl, _ekf->getHagl());
+	}
+	EXPECT_LT(min_hagl, 0.05f);
 }
 
 TEST_F(EkfTerrainTest, testRngForTerrainFusion)
