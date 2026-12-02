@@ -1,0 +1,48 @@
+# RM27 Old Aircraft Overlay Parameters (DM-FC01 + RATE 1202.5 11500KV + GF2023 + 200g + UP-Flow)
+# Non-destructive overlay ONLY: does NOT overwrite RC/IMU calibration, PID, BAT1_*, or MAV_* serial config.
+# Review diffs in QGC, import while disarmed, then reboot.
+# Format: <VehicleID>\t<ComponentID>\t<Name>\t<Value>\t<Type: 6=INT32, 9=FLOAT>
+
+# --- 1. RATE 1202.5 + GF2023 + 200 g Thrust & Limits ---
+1	1	MPC_THR_HOVER	0.38	9
+1	1	MPC_THR_MAX	0.85	9
+1	1	THR_MDL_FAC	0.10	9
+1	1	MC_BAT_SCALE_EN	1	6
+1	1	DSHOT_MIN	0.055	9
+
+# --- 2. Indoor No-GPS / No-VIO: UP-Flow + ToF Rangefinder ---
+1	1	EKF2_GPS_CTRL	0	6
+1	1	EKF2_EV_CTRL	0	6
+1	1	EKF2_OF_CTRL	1	6
+1	1	EKF2_HGT_REF	2	6
+1	1	EKF2_RNG_CTRL	2	6
+1	1	MPC_ALT_MODE	0	6
+
+# --- 3. Agility, Airmode, and Impact Safety Guards ---
+1	1	MC_AIRMODE	1	6
+1	1	MPC_JERK_AUTO	12.0	9
+1	1	MPC_JERK_MAX	16.0	9
+1	1	MPC_ACC_UP_MAX	6.0	9
+1	1	MPC_ACC_HOR	5.0	9
+1	1	MPC_ACC_HOR_MAX	8.0	9
+1	1	FD_FAIL_R	0	6
+1	1	FD_FAIL_P	0	6
+1	1	COM_DISARM_LAND	-1.0	9
+
+# --- 4. Armor Strike Onboard RL Mode (Start with ASNN_DRY_RUN=1 for Air Dry-Run!) ---
+1	1	ASNN_EN	1	6
+1	1	ASNN_DRY_RUN	1	6
+1	1	ASNN_VIRT_DIST	2.25	9
+1	1	ASNN_VIRT_LAT	0.0	9
+1	1	ASNN_OVERHANG	1	6
+1	1	ASNN_THR_HOVER	0.0	9
+1	1	ASNN_THR_MIN	0.15	9
+1	1	ASNN_THR_MAX	0.88	9
+1	1	ASNN_SLEW_RATE	40.0	9
+1	1	ASNN_IMU_G	5.5	9
+1	1	ASNN_HO_EN	1	6
+1	1	ASNN_HO_MIN_T	0.60	9
+1	1	ASNN_HO_MAX_T	2.00	9
+1	1	ASNN_HO_TILT	20.0	9
+1	1	ASNN_HO_VXY	1.20	9
+1	1	ASNN_EXIT_MODE	0	6

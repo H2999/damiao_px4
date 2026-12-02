@@ -1,0 +1,5 @@
+menuconfig MODULES_MC_ARMOR_STRIKE_NN
+	bool "mc_armor_strike_nn"
+	default n
+	---help---
+		Enable RMUC 2027 onboard RL ArmorStrike CTBR flight mode (mc_armor_strike_nn).
