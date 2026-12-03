@@ -40,6 +40,7 @@ px4_add_module(
 		icm45686_main.cpp
 		ICM45686.cpp
 		ICM45686.hpp
+		ICM45686_fifo.hpp
 		InvenSense_ICM45686_registers.hpp
 	DEPENDS
 		px4_work_queue
