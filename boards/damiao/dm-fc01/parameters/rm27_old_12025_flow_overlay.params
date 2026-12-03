@@ -27,7 +27,7 @@
 1	1	MPC_ACC_HOR_MAX	8.0	9
 1	1	FD_FAIL_R	0	6
 1	1	FD_FAIL_P	0	6
-1	1	COM_DISARM_LAND	-1.0	9
+1	1	COM_DISARM_LAND	2.0	9
 
 # --- 4. Armor Strike Onboard RL Mode (Start with ASNN_DRY_RUN=1 for Air Dry-Run!) ---
 1	1	ASNN_EN	1	6
