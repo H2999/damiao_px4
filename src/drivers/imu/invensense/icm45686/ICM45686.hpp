@@ -120,6 +120,12 @@ private:
 	PX4Accelerometer _px4_accel;
 	PX4Gyroscope _px4_gyro;
 
+	// Once a larger FIFO scale is needed, retain it for this driver lifetime.
+	// Switching back could overflow the int16 previous sample rescaled by the
+	// PX4 sensor wrappers and corrupt the next trapezoidal integral.
+	bool _accel_fifo_scaled{false};
+	bool _gyro_fifo_scaled{false};
+
 	perf_counter_t _bad_register_perf{perf_alloc(PC_COUNT, MODULE_NAME": bad register")};
 	perf_counter_t _bad_transfer_perf{perf_alloc(PC_COUNT, MODULE_NAME": bad transfer")};
 	perf_counter_t _fifo_empty_perf{perf_alloc(PC_COUNT, MODULE_NAME": FIFO empty")};

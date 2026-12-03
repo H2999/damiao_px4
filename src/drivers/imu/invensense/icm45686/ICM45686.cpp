@@ -32,6 +32,7 @@
  ****************************************************************************/
 
 #include "ICM45686.hpp"
+#include "ICM45686_fifo.hpp"
 
 using namespace time_literals;
 
@@ -44,24 +45,6 @@ static constexpr uint16_t combine_uint(uint8_t msb, uint8_t lsb)
 {
 	return (msb << 8u) | lsb;
 }
-
-static constexpr int32_t reassemble_20bit(const uint32_t a, const uint32_t b, const uint32_t c)
-{
-	// 0xXXXAABBC
-	uint32_t high   = ((a << 12) & 0x000FF000);
-	uint32_t low    = ((b << 4)  & 0x00000FF0);
-	uint32_t lowest = (c         & 0x0000000F);
-
-	uint32_t x = high | low | lowest;
-
-	if (a & Bit7) {
-		// sign extend
-		x |= 0xFFF00000u;
-	}
-
-	return static_cast<int32_t>(x);
-}
-
 
 ICM45686::ICM45686(const I2CSPIDriverConfig &config) :
 	SPI(config),
@@ -165,7 +148,9 @@ void ICM45686::RunImpl()
 			// Wakeup accel and gyro and schedule remaining configuration
 			RegisterWrite(Register::BANK_0::PWR_MGMT0, PWR_MGMT0_BIT::GYRO_MODE_LOW_NOISE | PWR_MGMT0_BIT::ACCEL_MODE_LOW_NOISE);
 			_state = STATE::CONFIGURE;
-			ScheduleDelayed(30_ms); // 30 ms gyro startup time, 10 ms accel from sleep to valid data
+			// TDK reference driver specifies 70 ms gyro startup, 10 ms accel.
+			// Wait before enabling FIFO so startup sentinels do not cause reset loops.
+			ScheduleDelayed(70_ms);
 
 		} else {
 			// RESET not complete
@@ -393,7 +378,7 @@ uint16_t ICM45686::FIFOReadCount()
 	// FIFO_COUNT_0 is supposed to contain the high bits and FIFO_COUNT_1 the low bits,
 	// according to the manual, however, the device is configured to little endianness
 	// which means FIFO and FIFO count are pre-swapped..
-	return combine(fifo_count_buf[2], fifo_count_buf[1]);
+	return combine_uint(fifo_count_buf[2], fifo_count_buf[1]);
 }
 
 bool ICM45686::FIFORead(const hrt_abstime &timestamp_sample)
@@ -402,6 +387,14 @@ bool ICM45686::FIFORead(const hrt_abstime &timestamp_sample)
 
 	if (fifo_packets == 0) {
 		perf_count(_fifo_empty_perf);
+		return false;
+	}
+
+	if (fifo_packets > FIFO_MAX_SAMPLES) {
+		// Do not publish an old FIFO backlog with a fresh timestamp. In
+		// stop-on-full mode the newest samples may already have been lost.
+		perf_count(_fifo_overflow_perf);
+		FIFOReset();
 		return false;
 	}
 
@@ -415,10 +408,10 @@ bool ICM45686::FIFORead(const hrt_abstime &timestamp_sample)
 
 	unsigned valid_samples = 0;
 
-	for (unsigned i = 0; i < transfer_size / sizeof(FIFO::DATA); i++) {
+	for (unsigned i = 0; i < fifo_packets; i++) {
 		bool valid = true;
 
-		// With FIFO_ACCEL_EN and FIFO_GYRO_EN header should be 8’b_0110_10xx
+		// Accel + gyro + high-resolution extension + ODR timestamp.
 		const uint8_t FIFO_HEADER = buffer.f[i].FIFO_Header;
 
 		if (FIFO_HEADER & FIFO::FIFO_HEADER_BIT::HEADER_MSG) {
@@ -454,8 +447,17 @@ bool ICM45686::FIFORead(const hrt_abstime &timestamp_sample)
 			valid_samples++;
 
 		} else {
+			// The remaining bytes cannot be assumed to be aligned packets.
 			perf_count(_bad_transfer_perf);
-			break;
+			FIFOReset();
+			return false;
+		}
+
+		if (!FIFO::decode_accel(buffer.f[i]).valid() || !FIFO::decode_gyro(buffer.f[i]).valid()) {
+			// Reject the whole batch rather than compressing a time gap or
+			// passing the sensor's invalid-data sentinel to the integrator.
+			perf_count(_bad_transfer_perf);
+			return false;
 		}
 	}
 
@@ -507,102 +509,22 @@ void ICM45686::ProcessAccel(const hrt_abstime &timestamp_sample, const FIFO::DAT
 {
 	sensor_accel_fifo_s accel{};
 	accel.timestamp_sample = timestamp_sample;
-	accel.samples = 0;
+	accel.dt = FIFO_SAMPLE_DT;
 
-	// 19-bits of accelerometer data
-	bool scale_20bit = false;
-
-	// first pass
-	for (int i = 0; i < samples; i++) {
-
-
-		if (_enable_clock_input) {
-			// Swapped as device is in little endian by default.
-			const uint16_t timestamp_fifo = combine_uint(fifo[i].Timestamp_L, fifo[i].Timestamp_H);
-			accel.dt = (float)timestamp_fifo * ((1.f / _input_clock_freq) * 1e6f);
-
-		} else {
-			accel.dt = FIFO_SAMPLE_DT;
-		}
-
-		// 20 bit hires mode
-		// Sign extension + Accel [19:12] + Accel [11:4] + Accel [3:2] (20 bit extension byte)
-		// Accel data is 18 bit ()
-		int32_t accel_x = reassemble_20bit(
-					  fifo[i].ACCEL_DATA_XL,
-					  fifo[i].ACCEL_DATA_XH,
-					  fifo[i].HIGHRES_X_LSB & 0xF0 >> 4);
-		int32_t accel_y = reassemble_20bit(
-					  fifo[i].ACCEL_DATA_YL,
-					  fifo[i].ACCEL_DATA_YH,
-					  fifo[i].HIGHRES_Y_LSB & 0xF0 >> 4);
-		int32_t accel_z = reassemble_20bit(
-					  fifo[i].ACCEL_DATA_ZL,
-					  fifo[i].ACCEL_DATA_ZH,
-					  fifo[i].HIGHRES_Z_LSB & 0xF0 >> 4);
-
-		// sample invalid if -524288
-		if (accel_x != -524288 && accel_y != -524288 && accel_z != -524288) {
-
-			// It's not enough to check if any values are exceeding the
-			// int16 limits because there might be a rotation applied later.
-			// If a rotation is 45 degrees, the new component can be up to
-			// sqrt(2) longer than one component. This means the number has
-			// to be constrained to fit the int16 which then triggers
-			// clipping.
-			//
-			// Therefore, we set the limits at int16_max/min / sqrt(2) plus
-			// a bit of margin.
-			static constexpr int16_t max_accel = static_cast<int16_t>(INT16_MAX / sqrt(2.f)) - 100;
-			static constexpr int16_t min_accel = static_cast<int16_t>(INT16_MIN / sqrt(2.f)) + 100;
-
-			if (accel_x >= max_accel || accel_x <= min_accel) {
-				scale_20bit = true;
-			}
-
-			if (accel_y >= max_accel || accel_y <= min_accel) {
-				scale_20bit = true;
-			}
-
-			if (accel_z >= max_accel || accel_z <= min_accel) {
-				scale_20bit = true;
-			}
-
-			// least significant bit is always 0)
-			accel.x[accel.samples] = accel_x / 2;
-			accel.y[accel.samples] = accel_y / 2;
-			accel.z[accel.samples] = accel_z / 2;
-			accel.samples++;
-		}
+	if (_enable_clock_input && samples > 0) {
+		const uint16_t timestamp_fifo = combine_uint(fifo[samples - 1].Timestamp_L, fifo[samples - 1].Timestamp_H);
+		accel.dt = (float)timestamp_fifo * ((1.f / _input_clock_freq) * 1e6f);
 	}
 
-	if (!scale_20bit) {
-		// if highres enabled accel data is always 8192 LSB/g
-		_px4_accel.set_scale(CONSTANTS_ONE_G / 8192.f);
-
-	} else {
-		// 20 bit data scaled to 16 bit (2^4)
-		for (int i = 0; i < samples; i++) {
-			// 20 bit hires mode
-			// Sign extension + Accel [19:12] + Accel [11:4] + Accel [3:2] (20 bit extension byte)
-			// Accel data is 18 bit ()
-			int16_t accel_x = combine(fifo[i].ACCEL_DATA_XL, fifo[i].ACCEL_DATA_XH);
-			int16_t accel_y = combine(fifo[i].ACCEL_DATA_YL, fifo[i].ACCEL_DATA_YH);
-			int16_t accel_z = combine(fifo[i].ACCEL_DATA_ZL, fifo[i].ACCEL_DATA_ZH);
-
-			accel.x[i] = accel_x;
-			accel.y[i] = accel_y;
-			accel.z[i] = accel_z;
-		}
-
-		_px4_accel.set_scale(CONSTANTS_ONE_G / 8192.f * 8.0f);
-	}
+	// Accel has 19 effective bits: the least significant bit is always zero.
+	// Choose the scale before converting any sample to the int16 FIFO format.
+	_accel_fifo_scaled = FIFO::decode_batch(fifo, samples, accel, FIFO::decode_accel, 2, _accel_fifo_scaled);
+	_px4_accel.set_scale(CONSTANTS_ONE_G / 8192.f * (_accel_fifo_scaled ? 8.f : 1.f));
 
 	// correct frame for publication
 	for (int i = 0; i < accel.samples; i++) {
 		// sensor's frame is +x forward, +y left, +z up
 		//  flip y & z to publish right handed with z down (x forward, y right, z down)
-		accel.x[i] = accel.x[i];
 		accel.y[i] = (accel.y[i] == INT16_MIN) ? INT16_MAX : -accel.y[i];
 		accel.z[i] = (accel.z[i] == INT16_MIN) ? INT16_MAX : -accel.z[i];
 	}
@@ -619,80 +541,20 @@ void ICM45686::ProcessGyro(const hrt_abstime &timestamp_sample, const FIFO::DATA
 {
 	sensor_gyro_fifo_s gyro{};
 	gyro.timestamp_sample = timestamp_sample;
-	gyro.samples = 0;
+	gyro.dt = FIFO_SAMPLE_DT;
 
-	// 20-bits of gyroscope data
-	bool scale_20bit = false;
-
-	// first pass
-	for (int i = 0; i < samples; i++) {
-
-
-		if (_enable_clock_input) {
-			// Swapped as device is in little endian by default.
-			uint16_t timestamp_fifo = combine_uint(fifo[i].Timestamp_L, fifo[i].Timestamp_H);
-			gyro.dt = (float)timestamp_fifo * ((1.f / _input_clock_freq) * 1e6f);
-
-		} else {
-			gyro.dt = FIFO_SAMPLE_DT;
-		}
-
-		// 20 bit hires mode
-		// Gyro [19:12] + Gyro [11:4] + Gyro [3:0] (bottom 4 bits of 20 bit extension byte)
-		int32_t gyro_x = reassemble_20bit(fifo[i].GYRO_DATA_XL, fifo[i].GYRO_DATA_XH, fifo[i].HIGHRES_X_LSB & 0x0F);
-		int32_t gyro_y = reassemble_20bit(fifo[i].GYRO_DATA_YL, fifo[i].GYRO_DATA_YH, fifo[i].HIGHRES_Y_LSB & 0x0F);
-		int32_t gyro_z = reassemble_20bit(fifo[i].GYRO_DATA_ZL, fifo[i].GYRO_DATA_ZH, fifo[i].HIGHRES_Z_LSB & 0x0F);
-
-		// It's not enough to check if any values are exceeding the
-		// int16 limits because there might be a rotation applied later.
-		// If a rotation is 45 degrees, the new component can be up to
-		// sqrt(2) longer than one component. This means the number has
-		// to be constrained to fit the int16 which then triggers
-		// clipping.
-		//
-		// Therefore, we set the limits at int16_max/min / sqrt(2) plus
-		// a bit of margin.
-		static constexpr int16_t max_gyro = static_cast<int16_t>(INT16_MAX / sqrt(2.f)) - 100;
-		static constexpr int16_t min_gyro = static_cast<int16_t>(INT16_MIN / sqrt(2.f)) + 100;
-
-		if (gyro_x >= max_gyro || gyro_x <= min_gyro) {
-			scale_20bit = true;
-		}
-
-		if (gyro_y >= max_gyro || gyro_y <= min_gyro) {
-			scale_20bit = true;
-		}
-
-		if (gyro_z >= max_gyro || gyro_z <= min_gyro) {
-			scale_20bit = true;
-		}
-
-		gyro.x[gyro.samples] = gyro_x;
-		gyro.y[gyro.samples] = gyro_y;
-		gyro.z[gyro.samples] = gyro_z;
-		gyro.samples++;
+	if (_enable_clock_input && samples > 0) {
+		const uint16_t timestamp_fifo = combine_uint(fifo[samples - 1].Timestamp_L, fifo[samples - 1].Timestamp_H);
+		gyro.dt = (float)timestamp_fifo * ((1.f / _input_clock_freq) * 1e6f);
 	}
 
-	if (!scale_20bit) {
-		// if highres enabled gyro data is always 131 LSB/dps
-		_px4_gyro.set_scale(math::radians(1.f / 131.f));
-
-	} else {
-		// 20 bit data scaled to 16 bit (2^4)
-		for (int i = 0; i < samples; i++) {
-			gyro.x[i] = combine(fifo[i].GYRO_DATA_XL, fifo[i].GYRO_DATA_XH);
-			gyro.y[i] = combine(fifo[i].GYRO_DATA_YL, fifo[i].GYRO_DATA_YH);
-			gyro.z[i] = combine(fifo[i].GYRO_DATA_ZL, fifo[i].GYRO_DATA_ZH);
-		}
-
-		_px4_gyro.set_scale(math::radians(1.f / 131.f * 16.0f));
-	}
+	_gyro_fifo_scaled = FIFO::decode_batch(fifo, samples, gyro, FIFO::decode_gyro, 1, _gyro_fifo_scaled);
+	_px4_gyro.set_scale(math::radians(1.f / 131.f * (_gyro_fifo_scaled ? 16.f : 1.f)));
 
 	// correct frame for publication
 	for (int i = 0; i < gyro.samples; i++) {
 		// sensor's frame is +x forward, +y left, +z up
 		//  flip y & z to publish right handed with z down (x forward, y right, z down)
-		gyro.x[i] = gyro.x[i];
 		gyro.y[i] = (gyro.y[i] == INT16_MIN) ? INT16_MAX : -gyro.y[i];
 		gyro.z[i] = (gyro.z[i] == INT16_MIN) ? INT16_MAX : -gyro.z[i];
 	}
