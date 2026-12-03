@@ -23,6 +23,7 @@ parameters:
         0: Disable range fusion
         1: Enabled (conditional mode)
         2: Enabled
+        3: Terrain estimation only (no vehicle height aiding)
       default: 1
     EKF2_RNG_DELAY:
       description:

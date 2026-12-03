@@ -156,7 +156,8 @@ enum class GnssMode : uint8_t {
 enum class RngCtrl : uint8_t {
 	DISABLED    = 0,
 	CONDITIONAL = 1,
-	ENABLED     = 2
+	ENABLED     = 2,
+	TERRAIN_ONLY = 3 ///< Range updates terrain for optical flow, never vehicle height
 };
 
 enum class EvCtrl : uint8_t {

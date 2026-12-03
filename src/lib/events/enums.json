@@ -75,6 +75,10 @@
                             "name": "rtl",
                             "description": "RTL"
                         },
+                        "128": {
+                            "name": "turtle",
+                            "description": "Turtle ground recovery"
+                        },
                         "1024": {
                             "name": "acro",
                             "description": "Acro"
@@ -608,6 +612,10 @@
                             "name": "altitude_cruise",
                             "description": "Altitude Cruise"
                         },
+                        "25": {
+                            "name": "turtle",
+                            "description": "Turtle"
+                        },
                         "255": {
                             "name": "unknown",
                             "description": "[Unknown]"
@@ -737,6 +745,7 @@
                     "3": [67371008],
                     "4": [50593792],
                     "5": [84148224],
+                    "7": [786432],
                     "10": [327680],
                     "14": [393216],
                     "15": [458752],

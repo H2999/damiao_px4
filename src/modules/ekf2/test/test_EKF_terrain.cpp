@@ -177,6 +177,40 @@ TEST_F(EkfTerrainTest, preserveValidRangeHeightAcrossTakeoff)
 	EXPECT_TRUE(_ekf_wrapper.isIntendingRangeHeightFusion());
 }
 
+TEST_F(EkfTerrainTest, rangeTerrainOnlyDoesNotFollowObstacleHeight)
+{
+	_ekf_wrapper.setBaroHeightRef();
+	_ekf_wrapper.enableBaroHeightFusion();
+	_ekf->getParamHandle()->ekf2_rng_ctrl = static_cast<int32_t>(RngCtrl::TERRAIN_ONLY);
+	_ekf_wrapper.enableFlowFusion();
+	_sensor_simulator._flow.setData(_sensor_simulator._flow.dataAtRest());
+	_ekf->set_optical_flow_limits(5.f, 0.08f, 20.f);
+	_sensor_simulator.startFlow();
+	_sensor_simulator._rng.setData(1.45f, 100);
+	_sensor_simulator._rng.setLimits(0.02f, 20.f);
+	_sensor_simulator.startRangeFinder();
+	_sensor_simulator.runSeconds(10);
+	ASSERT_TRUE(_ekf_wrapper.isIntendingBaroHeightFusion());
+	ASSERT_TRUE(_ekf_wrapper.isIntendingTerrainRngFusion());
+	ASSERT_FALSE(_ekf_wrapper.isIntendingRangeHeightFusion());
+	ASSERT_TRUE(_ekf_wrapper.isIntendingFlowFusion());
+	const float before = _ekf->getPosition()(2);
+
+	_ekf->set_in_air_status(true);
+	_ekf->set_vehicle_at_rest(false);
+	_sensor_simulator.runSeconds(2);
+	// Only the surface below changes. IMU and barometer remain stationary.
+	_sensor_simulator._rng.setData(0.5f, 100);
+	for (int i = 0; i < 100; ++i) {
+		_sensor_simulator.runSeconds(0.1);
+		EXPECT_FALSE(_ekf_wrapper.isIntendingRangeHeightFusion());
+		EXPECT_NEAR(_ekf->getPosition()(2), before, 0.05f);
+	}
+	EXPECT_TRUE(_ekf_wrapper.isIntendingTerrainRngFusion());
+	EXPECT_TRUE(_ekf_wrapper.isIntendingFlowFusion());
+	EXPECT_NEAR(_ekf->getHagl(), 0.5f, 0.05f);
+}
+
 TEST_F(EkfTerrainTest, testFlowForTerrainFusion)
 {
 	// GIVEN: flow for terrain enabled but not range finder

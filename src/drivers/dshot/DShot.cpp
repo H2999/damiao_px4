@@ -370,6 +370,7 @@ int DShot::send_command_thread_safe(const dshot_command_t command, const int num
 void DShot::mixerChanged()
 {
 	update_num_motors();
+	_turtle.mappingChanged();
 }
 
 bool DShot::updateOutputs(uint16_t outputs[MAX_ACTUATORS],
@@ -377,6 +378,41 @@ bool DShot::updateOutputs(uint16_t outputs[MAX_ACTUATORS],
 {
 	if (!_outputs_on) {
 		return false;
+	}
+
+	const turtle::Output recovery = _turtle.update(_output_mask, _param_dshot_3d_enable.get());
+
+	if (recovery.own) {
+		_current_command.clear();
+		_mixing_output.stopActuatorTest();
+		// This is a separate, disarmed output owner. Never mix ordinary control or
+		// actuator-test values into the recovery sequence, including its exit path.
+		bool command_sent = recovery.mask != 0 && (recovery.mask & _output_mask) == recovery.mask;
+
+		for (unsigned i = 0; i < _num_outputs; ++i) {
+			if (!(_output_mask & (1u << i))) { continue; }
+
+			if (recovery.mask & (1u << i)) {
+				if (recovery.command == 20 || recovery.command == 21) {
+					up_dshot_motor_command(i, static_cast<dshot_command_t>(recovery.command), true);
+
+				} else if (recovery.command == 255 && recovery.power > 0.f) {
+					up_dshot_motor_data_set(i, static_cast<uint16_t>(recovery.power * DSHOT_MAX_THROTTLE), false);
+
+				} else {
+					up_dshot_motor_command(i, DShot_cmd_motor_stop, false);
+				}
+
+			} else {
+				up_dshot_motor_command(i, DShot_cmd_motor_stop, false);
+			}
+		}
+
+		up_dshot_trigger();
+
+		if (command_sent && (recovery.command == 20 || recovery.command == 21)) { _turtle.frameSent(); }
+
+		return true;
 	}
 
 	int requested_telemetry_index = -1;
@@ -519,7 +555,13 @@ void DShot::Run()
 		Command *new_command = _new_command.load();
 
 		if (new_command) {
-			_current_command = *new_command;
+			vehicle_status_s status{};
+			_turtle_vehicle_sub.copy(&status);
+
+			if (!_turtle.active() && status.nav_state != vehicle_status_s::NAVIGATION_STATE_TURTLE) {
+				_current_command = *new_command;
+			}
+
 			_new_command.store(nullptr);
 		}
 	}
@@ -536,6 +578,8 @@ void DShot::Run()
 	// check at end of cycle (updateSubscriptions() can potentially change to a different WorkQueue thread)
 	_mixing_output.updateSubscriptions(true);
 
+	if (_turtle.enabled() || _turtle.active()) { ScheduleDelayed(10_ms); }
+
 	perf_end(_cycle_perf);
 }
 
@@ -546,6 +590,18 @@ void DShot::handle_vehicle_commands()
 	while (!_current_command.valid() && _vehicle_command_sub.update(&vehicle_command)) {
 
 		if (vehicle_command.command == vehicle_command_s::VEHICLE_CMD_CONFIGURE_ACTUATOR) {
+			vehicle_status_s status{};
+			_turtle_vehicle_sub.copy(&status);
+
+			if (_turtle.active() || status.nav_state == vehicle_status_s::NAVIGATION_STATE_TURTLE) {
+				vehicle_command_ack_s ack{};
+				ack.timestamp = hrt_absolute_time(); ack.command = vehicle_command.command;
+				ack.target_system = vehicle_command.source_system; ack.target_component = vehicle_command.source_component;
+				ack.result = vehicle_command_ack_s::VEHICLE_CMD_RESULT_TEMPORARILY_REJECTED;
+				_command_ack_pub.publish(ack);
+				continue;
+			}
+
 			int function = (int)(vehicle_command.param5 + 0.5);
 
 			if (function < 1000) {
@@ -621,6 +677,7 @@ void DShot::update_params()
 	_parameter_update_sub.copy(&pupdate);
 
 	updateParams();
+	_turtle.mappingChanged();
 
 	// we use a minimum value of 1, since 0 is for disarmed
 	_mixing_output.setAllMinValues(math::constrain(static_cast<int>((_param_dshot_min.get() *

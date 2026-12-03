@@ -128,7 +128,8 @@ void Ekf::controlRangeHaglFusion(const imuSample &imu_sample)
 		}
 
 		const bool continuing_conditions_passing = ((_params.ekf2_rng_ctrl == static_cast<int32_t>(RngCtrl::ENABLED))
-				|| (_params.ekf2_rng_ctrl == static_cast<int32_t>(RngCtrl::CONDITIONAL)))
+					|| (_params.ekf2_rng_ctrl == static_cast<int32_t>(RngCtrl::CONDITIONAL))
+					|| (_params.ekf2_rng_ctrl == static_cast<int32_t>(RngCtrl::TERRAIN_ONLY)))
 				&& _control_status.flags.tilt_align
 				&& measurement_valid;
 

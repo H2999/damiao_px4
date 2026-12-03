@@ -41,6 +41,14 @@
 #include <uORB/topics/vehicle_command_ack.h>
 
 #include "DShotTelemetry.h"
+#include <lib/turtle_recovery/TurtleControl.hpp>
+#include <uORB/topics/vehicle_attitude.h>
+#include <uORB/topics/vehicle_angular_velocity.h>
+#include <uORB/topics/vehicle_status.h>
+#include <uORB/topics/vehicle_land_detected.h>
+#include <uORB/topics/manual_control_setpoint.h>
+#include <uORB/topics/input_rc.h>
+#include <uORB/topics/turtle_status.h>
 
 using namespace time_literals;
 
@@ -141,6 +149,9 @@ private:
 
 	MixingOutput _mixing_output{PARAM_PREFIX, DIRECT_PWM_OUTPUT_CHANNELS, *this, MixingOutput::SchedulingPolicy::Auto, false, false};
 	uint32_t _reversible_outputs{};
+
+	turtle::Control _turtle{_mixing_output, _num_outputs};
+	uORB::Subscription _turtle_vehicle_sub{ORB_ID(vehicle_status)};
 
 	DShotTelemetry *_telemetry{nullptr};
 

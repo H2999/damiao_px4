@@ -46,6 +46,7 @@ px4_add_module(
 		DShot.cpp
 		DShotTelemetry.cpp
 	DEPENDS
+		turtle_recovery
 		arch_io_pins
 		arch_dshot
 		mixer_module

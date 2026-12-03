@@ -163,6 +163,8 @@ public:
 	void setMaxTopicUpdateRate(unsigned max_topic_update_interval_us);
 
 	const actuator_armed_s &armed() const { return _armed; }
+	bool inActuatorTest() const { return _actuator_test.inTestMode(); }
+	void stopActuatorTest() { _actuator_test.reset(); }
 
 	void setAllFailsafeValues(uint16_t value);
 	void setAllDisarmedValues(uint16_t value);
